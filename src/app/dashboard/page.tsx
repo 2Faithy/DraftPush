@@ -7,6 +7,7 @@ import ConnectLinkedInButton from "@/components/dashboard/ConnectLinkedInButton"
 import TestCaptionButton from "@/components/dashboard/TestCaptionButton";
 import PostToLinkedInButton from "@/components/dashboard/PostToLinkedInButton";
 import ScanDriveButton from "@/components/dashboard/ScanDriveButton";
+import ApprovePlatformButton from "@/components/dashboard/ApprovePlatformButton";
 
 export default async function DashboardPage() {
   const { userId } = await auth();
@@ -25,7 +26,7 @@ export default async function DashboardPage() {
       <div className="max-w-4xl mx-auto">
         <div className="flex items-center justify-between mb-8">
           <h1 className="text-2xl font-bold text-gray-900">DraftPush</h1>
-          <UserButton afterSignOutUrl="/" />
+          <UserButton />
         </div>
 
         <div className="grid grid-cols-2 gap-4 mb-6">
@@ -91,8 +92,17 @@ export default async function DashboardPage() {
                       <p className="text-sm text-gray-700">{p.caption}</p>
                       {p.hashtags && <p className="text-xs text-blue-500 mt-1">{p.hashtags}</p>}
                       {p.name === 'linkedin' && linkedinConnected && !p.publishedAt && (
-                        <PostToLinkedInButton platformId={p.id} />
-                      )}
+  <div>
+    <ApprovePlatformButton
+      platformId={p.id}
+      approved={p.approved}
+    />
+
+    {p.approved && (
+      <PostToLinkedInButton platformId={p.id} />
+    )}
+  </div>
+)}
                       {p.publishedAt && (
                         <p className="text-xs text-green-500 mt-2">✓ Published {new Date(p.publishedAt).toLocaleDateString()}</p>
                       )}

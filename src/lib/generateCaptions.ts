@@ -1,8 +1,5 @@
-import Groq from 'groq-sdk'
 
-const groq = new Groq({
-  apiKey: process.env.GROQ_API_KEY,
-})
+import Groq from 'groq-sdk'
 
 export interface PlatformCaption {
   platform: string
@@ -15,6 +12,16 @@ export async function generateCaptions(
   content: string,
   userCaption?: string | null
 ): Promise<PlatformCaption[]> {
+  const apiKey = process.env.GROQ_API_KEY
+
+  if (!apiKey) {
+    throw new Error(
+      'Caption generation is not configured. Please add GROQ_API_KEY to the environment variables.'
+    )
+  }
+
+  const groq = new Groq({ apiKey })
+
   const basePrompt = userCaption
     ? `You are a social media expert. The user has written this caption: "${userCaption}"
 Adapt it for each platform below. Keep the core message exactly the same, just format it correctly per platform rules.
@@ -45,7 +52,27 @@ Respond ONLY with a JSON array, no markdown, no backticks:
     temperature: 0.7,
   })
 
-  const text = response.choices[0].message.content || ''
-  const clean = text.replace(/```json|```/g, '').trim()
-  return JSON.parse(clean)
+  const responseText = response.choices[0].message.content || ''
+  const clean = responseText.replace(/```json|```/g, '').trim()
+
+  const parsed: unknown = JSON.parse(clean)
+
+  if (
+    !Array.isArray(parsed) ||
+    !parsed.every(
+      (item): item is PlatformCaption =>
+        typeof item === 'object' &&
+        item !== null &&
+        'platform' in item &&
+        typeof item.platform === 'string' &&
+        'caption' in item &&
+        typeof item.caption === 'string' &&
+        'hashtags' in item &&
+        typeof item.hashtags === 'string'
+    )
+  ) {
+    throw new Error('The AI returned captions in an unexpected format.')
+  }
+
+  return parsed
 }

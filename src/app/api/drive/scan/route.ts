@@ -1,47 +1,85 @@
+
 import { auth } from '@clerk/nextjs/server'
 import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { scanDriveForDrafts } from '@/lib/scanDrive'
 
 export async function GET() {
-  const { userId } = await auth()
-  if (!userId) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+  try {
+    const { userId } = await auth()
 
-  const user = await prisma.user.findUnique({
-    where: { clerkId: userId },
-  })
+    if (!userId) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+    }
 
-  if (!user?.googleAccessToken || !user?.googleRefreshToken) {
-    return NextResponse.json({ error: 'Drive not connected' }, { status: 400 })
-  }
-
-  const drafts = await scanDriveForDrafts(
-    user.googleAccessToken,
-    user.googleRefreshToken
-  )
-
-  // Save new drafts to DB
-  let saved = 0
-  for (const draft of drafts) {
-    if (!draft) continue
-    const existing = await prisma.draft.findFirst({
-      where: { driveFileId: draft.driveFileId, userId: user.id },
+    const user = await prisma.user.findUnique({
+      where: { clerkId: userId },
     })
-    if (!existing) {
-      await prisma.draft.create({
+
+    if (!user?.googleAccessToken || !user.googleRefreshToken) {
+      return NextResponse.json(
+        { error: 'Drive not connected' },
+        { status: 400 }
+      )
+    }
+
+    const result = await scanDriveForDrafts(
+      user.googleAccessToken,
+      user.googleRefreshToken
+    )
+
+    const { drafts, credentials } = result
+
+    if (credentials.access_token) {
+      await prisma.user.update({
+        where: { id: user.id },
         data: {
-          userId: user.id,
-          driveFileId: draft.driveFileId,
-          rawTitle: draft.rawTitle,
-          postTitle: draft.postTitle,
-          publishDate: draft.publishDate || new Date(),
-          userCaption: draft.userCaption,
-          status: 'DETECTED',
+          googleAccessToken: credentials.access_token,
+          ...(credentials.refresh_token
+            ? { googleRefreshToken: credentials.refresh_token }
+            : {}),
         },
       })
-      saved++
     }
-  }
 
-  return NextResponse.json({ found: drafts.length, saved })
+    let saved = 0
+
+    for (const draft of drafts) {
+      const existing = await prisma.draft.findFirst({
+        where: {
+          driveFileId: draft.driveFileId,
+          userId: user.id,
+        },
+        select: { id: true },
+      })
+
+      if (!existing) {
+        await prisma.draft.create({
+          data: {
+            userId: user.id,
+            driveFileId: draft.driveFileId,
+            rawTitle: draft.rawTitle,
+            postTitle: draft.postTitle,
+            publishDate: draft.publishDate,
+            userCaption: draft.userCaption,
+            status: 'DETECTED',
+          },
+        })
+
+        saved++
+      }
+    }
+
+    return NextResponse.json({
+      found: drafts.length,
+      saved,
+    })
+  } catch (error) {
+    console.error('Google Drive scan failed:', error)
+
+    return NextResponse.json(
+      { error: 'Unable to scan Google Drive. Please try again.' },
+      { status: 500 }
+    )
+  }
 }

@@ -3,6 +3,11 @@ import { prisma } from '@/lib/prisma'
 import { scanDriveForDrafts } from '@/lib/scanDrive'
 import { generateCaptions } from '@/lib/generateCaptions'
 import { google } from 'googleapis'
+import {
+  getFirstGoogleDocImage,
+  uploadImageToLinkedIn,
+  createLinkedInPost,
+} from '@/lib/linkedin'
 
 async function getDocContent(
   driveFileId: string,
@@ -32,85 +37,11 @@ async function getDocContent(
   return text.trim()
 }
 
-async function getDocImages(
-  driveFileId: string,
-  accessToken: string,
-  refreshToken: string
-): Promise<string[]> {
-  try {
-    const authClient = new google.auth.OAuth2(
-      process.env.GOOGLE_CLIENT_ID,
-      process.env.GOOGLE_CLIENT_SECRET,
-      process.env.GOOGLE_REDIRECT_URI
-    )
-    authClient.setCredentials({
-      access_token: accessToken,
-      refresh_token: refreshToken,
-    })
-
-    const drive = google.drive({ version: 'v3', auth: authClient })
-
-    // Export doc as HTML to extract images
-    const res = await drive.files.export(
-      { fileId: driveFileId, mimeType: 'text/html' },
-      { responseType: 'arraybuffer' }
-    )
-
-    const html = Buffer.from(res.data as ArrayBuffer).toString('utf-8')
-    const imgMatches = html.match(/src="(https:\/\/[^"]+)"/g) || []
-    const urls = imgMatches.map(m => m.replace('src="', '').replace('"', ''))
-    return urls.slice(0, 1) // LinkedIn supports 1 image per post for now
-  } catch {
-    return []
-  }
-}
-
-async function postToLinkedIn(
-  userId: string,
-  accessToken: string,
-  text: string,
-  imageUrls: string[]
-): Promise<boolean> {
-  let body: any = {
-    author: `urn:li:person:${userId}`,
-    lifecycleState: 'PUBLISHED',
-    specificContent: {
-      'com.linkedin.ugc.ShareContent': {
-        shareCommentary: { text },
-        shareMediaCategory: imageUrls.length > 0 ? 'IMAGE' : 'NONE',
-        media: imageUrls.length > 0 ? imageUrls.map(url => ({
-          status: 'READY',
-          originalUrl: url,
-        })) : undefined,
-      },
-    },
-    visibility: {
-      'com.linkedin.ugc.MemberNetworkVisibility': 'PUBLIC',
-    },
-  }
-
-  if (imageUrls.length === 0) {
-    delete body.specificContent['com.linkedin.ugc.ShareContent'].media
-  }
-
-  const res = await fetch('https://api.linkedin.com/v2/ugcPosts', {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${accessToken}`,
-      'Content-Type': 'application/json',
-      'X-Restli-Protocol-Version': '2.0.0',
-    },
-    body: JSON.stringify(body),
-  })
-
-  const data = await res.json()
-  console.log('LinkedIn post result:', JSON.stringify(data))
-  return res.ok
-}
-
 export async function GET(request: NextRequest) {
-  const secret = request.nextUrl.searchParams.get('secret')
-  if (secret !== process.env.CRON_SECRET) {
+  const authorization = request.headers.get('authorization')
+  const expectedSecret = process.env.CRON_SECRET
+
+  if (!expectedSecret || authorization !== `Bearer ${expectedSecret}`) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   }
 
@@ -131,10 +62,30 @@ export async function GET(request: NextRequest) {
   for (const user of users) {
     try {
       // Step 1: Scan Drive for new drafts
-      const drafts = await scanDriveForDrafts(
+      const scanResult = await scanDriveForDrafts(
         user.googleAccessToken!,
         user.googleRefreshToken!
       )
+
+      const { drafts, credentials } = scanResult
+
+      if (credentials.access_token) {
+        await prisma.user.update({
+          where: { id: user.id },
+          data: {
+            googleAccessToken: credentials.access_token,
+            ...(credentials.refresh_token
+              ? { googleRefreshToken: credentials.refresh_token }
+              : {}),
+          },
+        })
+
+        user.googleAccessToken = credentials.access_token
+      }
+
+      if (credentials.refresh_token) {
+        user.googleRefreshToken = credentials.refresh_token
+      }
 
       for (const draft of drafts) {
         if (!draft) continue
@@ -210,49 +161,106 @@ export async function GET(request: NextRequest) {
           userId: user.id,
           status: 'AI_GENERATED',
           publishDate: { lte: now },
+          platforms: {
+            some: {
+              name: 'linkedin',
+              approved: true,
+              publishedAt: null,
+            },
+          },
         },
         include: { platforms: true },
       })
 
       for (const draft of dueDrafts) {
-        const linkedinPlatform = draft.platforms.find(p => p.name === 'linkedin')
+        const linkedinPlatform = draft.platforms.find(
+          p => p.name === 'linkedin' && p.approved && !p.publishedAt
+        )
+
         if (!linkedinPlatform) continue
 
+        const claim = await prisma.draft.updateMany({
+          where: {
+            id: draft.id,
+            userId: user.id,
+            status: 'AI_GENERATED',
+            platforms: {
+              some: {
+                id: linkedinPlatform.id,
+                name: 'linkedin',
+                approved: true,
+                publishedAt: null,
+              },
+            },
+          },
+          data: { status: 'SCHEDULED' },
+        })
+
+        if (claim.count !== 1) continue
+
         try {
-          const imageUrls = await getDocImages(
+          const image = await getFirstGoogleDocImage(
             draft.driveFileId,
             user.googleAccessToken!,
             user.googleRefreshToken!
           )
 
-          const text = `${draft.postTitle}\n\n${linkedinPlatform.caption}\n\n${linkedinPlatform.hashtags}`
+          const imageUrn = image
+            ? await uploadImageToLinkedIn(
+                user.linkedinAccessToken!,
+                user.linkedinUserId!,
+                image
+              )
+            : undefined
 
-          const success = await postToLinkedIn(
-            user.linkedinUserId!,
+          const text = [
+            draft.postTitle,
+            linkedinPlatform.caption,
+            linkedinPlatform.hashtags,
+          ]
+            .filter(Boolean)
+            .join('\n\n')
+
+          const success = await createLinkedInPost(
             user.linkedinAccessToken!,
+            user.linkedinUserId!,
             text,
-            imageUrls
+            imageUrn
           )
 
           if (success) {
-            await prisma.platform.update({
-              where: { id: linkedinPlatform.id },
-              data: { publishedAt: new Date(), approved: true },
-            })
-            await prisma.draft.update({
-              where: { id: draft.id },
-              data: { status: 'PUBLISHED' },
-            })
+            await prisma.$transaction([
+              prisma.platform.update({
+                where: { id: linkedinPlatform.id },
+                data: { publishedAt: new Date() },
+              }),
+              prisma.draft.update({
+                where: { id: draft.id },
+                data: { status: 'PUBLISHED' },
+              }),
+            ])
+
             totalPublished++
           } else {
-            await prisma.draft.update({
-              where: { id: draft.id },
-              data: { status: 'FAILED' },
+            await prisma.draft.updateMany({
+              where: { id: draft.id, status: 'SCHEDULED' },
+              data: { status: 'AI_GENERATED' },
             })
+
             totalFailed++
           }
         } catch (err) {
           console.error(`Failed to post draft ${draft.id}:`, err)
+
+          try {
+            await prisma.draft.updateMany({
+              where: { id: draft.id, status: 'SCHEDULED' },
+              data: { status: 'AI_GENERATED' },
+            })
+          } catch {
+            console.error(`Could not release publishing claim for draft ${draft.id}`)
+          }
+
           totalFailed++
         }
       }
@@ -269,4 +277,3 @@ export async function GET(request: NextRequest) {
     failed: totalFailed,
   })
 }
-// This is just a comment to trigger recompile

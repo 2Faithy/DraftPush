@@ -1,3 +1,4 @@
+
 import { google } from 'googleapis'
 import { parseFilename } from './parseFilename'
 
@@ -17,29 +18,41 @@ export async function scanDriveForDrafts(
   })
 
   const drive = google.drive({ version: 'v3', auth })
+  const allFiles = []
+  let pageToken: string | undefined
 
-  // Search for files with ✅ in the name
-  const response = await drive.files.list({
-    q: "name contains '✅' and mimeType = 'application/vnd.google-apps.document' and trashed = false",
-    fields: 'files(id, name, modifiedTime)',
-    pageSize: 50,
-  })
+  do {
+    const response = await drive.files.list({
+      q: `name contains '\u2705' and mimeType = 'application/vnd.google-apps.document' and trashed = false`,
+      fields: 'nextPageToken, files(id, name, modifiedTime)',
+      pageSize: 100,
+      pageToken,
+    })
 
-  const files = response.data.files || []
+    allFiles.push(...(response.data.files || []))
+    pageToken = response.data.nextPageToken || undefined
+  } while (pageToken)
 
-  const drafts = files
+  const drafts = allFiles
     .map(file => {
       const parsed = parseFilename(file.name || '')
-      if (!parsed.isReady) return null
+
+      if (!file.id || !file.name || !parsed.isReady || !parsed.publishDate) {
+        return null
+      }
+
       return {
-        driveFileId: file.id!,
-        rawTitle: file.name!,
+        driveFileId: file.id,
+        rawTitle: file.name,
         postTitle: parsed.title,
         publishDate: parsed.publishDate,
         userCaption: parsed.userCaption,
       }
     })
-    .filter(Boolean)
+    .filter((draft): draft is NonNullable<typeof draft> => draft !== null)
 
-  return drafts
+  return {
+    drafts,
+    credentials: auth.credentials,
+  }
 }

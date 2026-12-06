@@ -1,72 +1,164 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { auth } from '@clerk/nextjs/server'
 import { prisma } from '@/lib/prisma'
+import {
+  getFirstGoogleDocImage,
+  uploadImageToLinkedIn,
+  createLinkedInPost,
+} from '@/lib/linkedin'
 
 export async function POST(request: NextRequest) {
+  let claimedDraftId: string | null = null
+
   try {
     const { userId } = await auth()
-    if (!userId) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
 
-    const { platformId } = await request.json()
-
-    const user = await prisma.user.findUnique({ where: { clerkId: userId } })
-    if (!user?.linkedinAccessToken || !user?.linkedinUserId) {
-      return NextResponse.json({ error: 'LinkedIn not connected' }, { status: 400 })
+    if (!userId) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
     }
 
-    const platform = await prisma.platform.findUnique({
-      where: { id: platformId },
+    const body = await request.json()
+    const platformId = body?.platformId
+
+    if (typeof platformId !== 'string' || !platformId.trim()) {
+      return NextResponse.json(
+        { error: 'A valid platform ID is required' },
+        { status: 400 }
+      )
+    }
+
+    const user = await prisma.user.findUnique({
+      where: { clerkId: userId },
+    })
+
+    if (!user?.linkedinAccessToken || !user.linkedinUserId) {
+      return NextResponse.json(
+        { error: 'LinkedIn not connected' },
+        { status: 400 }
+      )
+    }
+
+    const platform = await prisma.platform.findFirst({
+      where: {
+        id: platformId,
+        name: 'linkedin',
+        approved: true,
+        publishedAt: null,
+        draft: {
+          userId: user.id,
+          status: 'AI_GENERATED',
+        },
+      },
       include: { draft: true },
     })
-    if (!platform) return NextResponse.json({ error: 'Platform not found' }, { status: 404 })
 
-    const text = `${platform.draft.postTitle}\n\n${platform.caption}\n\n${platform.hashtags}`
-
-    console.log('LinkedIn User ID:', user.linkedinUserId)
-    console.log('Posting text:', text)
-
-    const res = await fetch('https://api.linkedin.com/v2/ugcPosts', {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${user.linkedinAccessToken}`,
-        'Content-Type': 'application/json',
-        'X-Restli-Protocol-Version': '2.0.0',
-      },
-      body: JSON.stringify({
-        author: `urn:li:person:${user.linkedinUserId}`,
-        lifecycleState: 'PUBLISHED',
-        specificContent: {
-          'com.linkedin.ugc.ShareContent': {
-            shareCommentary: { text },
-            shareMediaCategory: 'NONE',
-          },
-        },
-        visibility: {
-          'com.linkedin.ugc.MemberNetworkVisibility': 'PUBLIC',
-        },
-      }),
-    })
-
-    const data = await res.json()
-    console.log('LinkedIn response:', JSON.stringify(data))
-
-    if (!res.ok) {
-      return NextResponse.json({ error: 'LinkedIn post failed', details: data }, { status: 400 })
+    if (!platform) {
+      return NextResponse.json(
+        { error: 'Approved, unpublished LinkedIn caption not found' },
+        { status: 404 }
+      )
     }
 
-    await prisma.platform.update({
-      where: { id: platformId },
-      data: { publishedAt: new Date(), approved: true },
+    const claim = await prisma.draft.updateMany({
+      where: {
+        id: platform.draftId,
+        userId: user.id,
+        status: 'AI_GENERATED',
+        platforms: {
+          some: {
+            id: platform.id,
+            name: 'linkedin',
+            approved: true,
+            publishedAt: null,
+          },
+        },
+      },
+      data: { status: 'SCHEDULED' },
     })
 
-    await prisma.draft.update({
-      where: { id: platform.draftId },
-      data: { status: 'PUBLISHED' },
-    })
+    if (claim.count !== 1) {
+      return NextResponse.json(
+        { error: 'This draft is already being published or is no longer approved' },
+        { status: 409 }
+      )
+    }
 
-    return NextResponse.json({ success: true, data })
-  } catch (err: any) {
-    console.error(err)
-    return NextResponse.json({ error: err.message }, { status: 500 })
+    claimedDraftId = platform.draftId
+
+    const text = [
+      platform.draft.postTitle,
+      platform.caption,
+      platform.hashtags,
+    ]
+      .filter(Boolean)
+      .join('\n\n')
+
+    const image = await getFirstGoogleDocImage(
+      platform.draft.driveFileId,
+      user.googleAccessToken!,
+      user.googleRefreshToken!
+    )
+
+    const imageUrn = image
+      ? await uploadImageToLinkedIn(
+          user.linkedinAccessToken,
+          user.linkedinUserId,
+          image
+        )
+      : undefined
+
+    const success = await createLinkedInPost(
+      user.linkedinAccessToken,
+      user.linkedinUserId,
+      text,
+      imageUrn
+    )
+
+    if (!success) {
+      await prisma.draft.updateMany({
+        where: { id: claimedDraftId, status: 'SCHEDULED' },
+        data: { status: 'AI_GENERATED' },
+      })
+
+      claimedDraftId = null
+
+      return NextResponse.json(
+        { error: 'LinkedIn post failed' },
+        { status: 400 }
+      )
+    }
+
+    await prisma.$transaction([
+      prisma.platform.update({
+        where: { id: platform.id },
+        data: { publishedAt: new Date() },
+      }),
+      prisma.draft.update({
+        where: { id: platform.draftId },
+        data: { status: 'PUBLISHED' },
+      }),
+    ])
+
+    claimedDraftId = null
+
+    return NextResponse.json({ success: true })
+  } catch (err) {
+    console.error('LinkedIn publishing error:', err)
+
+    if (claimedDraftId) {
+      try {
+        await prisma.draft.updateMany({
+          where: { id: claimedDraftId, status: 'SCHEDULED' },
+          data: { status: 'AI_GENERATED' },
+        })
+      } catch (resetError) {
+        console.error('Could not release publishing claim')
+      }
+    }
+
+    return NextResponse.json(
+      { error: 'An unexpected error occurred while publishing' },
+      { status: 500 }
+    )
   }
 }
