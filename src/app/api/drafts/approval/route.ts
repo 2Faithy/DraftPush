@@ -36,30 +36,40 @@ export async function PATCH(request: NextRequest) {
     const platform = await prisma.platform.findFirst({
       where: {
         id: platformId,
-        name: 'linkedin',
+        name: { in: ['linkedin', 'facebook'] },
         publishedAt: null,
         draft: {
           userId: user.id,
-          status: 'AI_GENERATED',
+          status: { in: ['AI_GENERATED', 'PUBLISHED'] },
         },
       },
+      include: { draft: true },
     })
 
     if (!platform) {
       return NextResponse.json(
-        { error: 'Unpublished LinkedIn caption not found' },
+        { error: 'Unpublished platform caption not found' },
         { status: 404 }
       )
     }
 
-    const updated = await prisma.platform.update({
-      where: { id: platform.id },
-      data: { approved },
+    await prisma.$transaction(async (tx) => {
+      await tx.platform.update({
+        where: { id: platform.id },
+        data: { approved },
+      })
+
+      if (approved && platform.draft.status === 'PUBLISHED') {
+        await tx.draft.update({
+          where: { id: platform.draftId },
+          data: { status: 'AI_GENERATED' },
+        })
+      }
     })
 
     return NextResponse.json({
       success: true,
-      approved: updated.approved,
+      approved,
     })
   } catch (err) {
     console.error('Draft approval error:', err)

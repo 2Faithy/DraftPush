@@ -8,6 +8,7 @@ import {
   uploadImageToLinkedIn,
   createLinkedInPost,
 } from '@/lib/linkedin'
+import { publishFacebookPagePost } from '@/lib/facebook'
 
 async function getDocContent(
   driveFileId: string,
@@ -153,9 +154,7 @@ export async function GET(request: NextRequest) {
         }
       }
 
-      // Step 3: Post drafts that are due now
-      if (!user.linkedinAccessToken || !user.linkedinUserId) continue
-
+      // Step 3: Publish due drafts to approved platforms
       const dueDrafts = await prisma.draft.findMany({
         where: {
           userId: user.id,
@@ -163,9 +162,9 @@ export async function GET(request: NextRequest) {
           publishDate: { lte: now },
           platforms: {
             some: {
-              name: 'linkedin',
               approved: true,
               publishedAt: null,
+              name: { in: ['linkedin', 'facebook'] },
             },
           },
         },
@@ -173,95 +172,137 @@ export async function GET(request: NextRequest) {
       })
 
       for (const draft of dueDrafts) {
-        const linkedinPlatform = draft.platforms.find(
-          p => p.name === 'linkedin' && p.approved && !p.publishedAt
+        const eligiblePlatforms = draft.platforms.filter(
+          p => p.approved && !p.publishedAt &&
+            ['linkedin', 'facebook'].includes(p.name)
         )
 
-        if (!linkedinPlatform) continue
+        for (const platform of eligiblePlatforms) {
+          const isLinkedIn = platform.name === 'linkedin'
+          const isFacebook = platform.name === 'facebook'
 
-        const claim = await prisma.draft.updateMany({
-          where: {
-            id: draft.id,
-            userId: user.id,
-            status: 'AI_GENERATED',
-            platforms: {
-              some: {
-                id: linkedinPlatform.id,
-                name: 'linkedin',
-                approved: true,
-                publishedAt: null,
+          if (
+            (isLinkedIn && (!user.linkedinAccessToken || !user.linkedinUserId)) ||
+            (isFacebook && (!user.facebookPageAccessToken || !user.facebookPageId))
+          ) {
+            continue
+          }
+
+          const claim = await prisma.draft.updateMany({
+            where: {
+              id: draft.id,
+              userId: user.id,
+              status: 'AI_GENERATED',
+              platforms: {
+                some: {
+                  id: platform.id,
+                  approved: true,
+                  publishedAt: null,
+                },
               },
             },
-          },
-          data: { status: 'SCHEDULED' },
-        })
+            data: { status: 'SCHEDULED' },
+          })
 
-        if (claim.count !== 1) continue
+          if (claim.count !== 1) continue
 
-        try {
-          const image = await getFirstGoogleDocImage(
-            draft.driveFileId,
-            user.googleAccessToken!,
-            user.googleRefreshToken!
-          )
+          try {
+            const image = await getFirstGoogleDocImage(
+              draft.driveFileId,
+              user.googleAccessToken!,
+              user.googleRefreshToken!
+            )
 
-          const imageUrn = image
-            ? await uploadImageToLinkedIn(
+            const text = [
+              draft.postTitle,
+              platform.caption,
+              platform.hashtags,
+            ]
+              .filter(Boolean)
+              .join('\n\n')
+
+            let success = false
+
+            if (isLinkedIn) {
+              const imageUrn = image
+                ? await uploadImageToLinkedIn(
+                    user.linkedinAccessToken!,
+                    user.linkedinUserId!,
+                    image
+                  )
+                : undefined
+
+              success = await createLinkedInPost(
                 user.linkedinAccessToken!,
                 user.linkedinUserId!,
-                image
+                text,
+                imageUrn
               )
-            : undefined
+            }
 
-          const text = [
-            draft.postTitle,
-            linkedinPlatform.caption,
-            linkedinPlatform.hashtags,
-          ]
-            .filter(Boolean)
-            .join('\n\n')
+            if (isFacebook) {
+              success = await publishFacebookPagePost({
+                pageId: user.facebookPageId!,
+                accessToken: user.facebookPageAccessToken!,
+                message: text,
+                image,
+              })
+            }
 
-          const success = await createLinkedInPost(
-            user.linkedinAccessToken!,
-            user.linkedinUserId!,
-            text,
-            imageUrn
-          )
+            if (success) {
+              await prisma.$transaction(async (tx) => {
+                await tx.platform.update({
+                  where: { id: platform.id },
+                  data: { publishedAt: new Date() },
+                })
 
-          if (success) {
-            await prisma.$transaction([
-              prisma.platform.update({
-                where: { id: linkedinPlatform.id },
-                data: { publishedAt: new Date() },
-              }),
-              prisma.draft.update({
-                where: { id: draft.id },
-                data: { status: 'PUBLISHED' },
-              }),
-            ])
+                const remainingApprovedPosts = await tx.platform.count({
+  where: {
+    draftId: draft.id,
+    name: { in: ['linkedin', 'facebook'] },
+    approved: true,
+    publishedAt: null,
+  },
+})
 
-            totalPublished++
-          } else {
-            await prisma.draft.updateMany({
-              where: { id: draft.id, status: 'SCHEDULED' },
-              data: { status: 'AI_GENERATED' },
-            })
+                await tx.draft.update({
+                  where: { id: draft.id },
+                  data: {
+                    status: remainingApprovedPosts > 0
+                      ? 'AI_GENERATED'
+                      : 'PUBLISHED',
+                  },
+                })
+              })
+
+              totalPublished++
+            } else {
+              await prisma.draft.updateMany({
+                where: { id: draft.id, status: 'SCHEDULED' },
+                data: { status: 'AI_GENERATED' },
+              })
+
+              totalFailed++
+            }
+          } catch (err) {
+            console.error(
+              `Failed to publish ${platform.name} for draft ${draft.id}:`,
+              err
+            )
+
+            try {
+              await prisma.draft.updateMany({
+                where: { id: draft.id, status: 'SCHEDULED' },
+                data: { status: 'AI_GENERATED' },
+              })
+            } catch {
+              console.error(
+                `Could not release publishing claim for draft ${draft.id}`
+              )
+            }
 
             totalFailed++
           }
-        } catch (err) {
-          console.error(`Failed to post draft ${draft.id}:`, err)
-
-          try {
-            await prisma.draft.updateMany({
-              where: { id: draft.id, status: 'SCHEDULED' },
-              data: { status: 'AI_GENERATED' },
-            })
-          } catch {
-            console.error(`Could not release publishing claim for draft ${draft.id}`)
-          }
-
-          totalFailed++
         }
       }
     } catch (err) {

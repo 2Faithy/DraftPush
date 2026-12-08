@@ -4,7 +4,7 @@ import { google } from 'googleapis'
 const LINKEDIN_VERSION = '202611'
 const MAX_IMAGE_SIZE = 10 * 1024 * 1024
 
-interface GoogleDocImage {
+export interface GoogleDocImage {
   bytes: Buffer
   contentType: string
 }

@@ -1,3 +1,4 @@
+
 "use client";
 
 import { useState } from "react";
@@ -6,11 +7,13 @@ import { useRouter } from "next/navigation";
 interface ApprovePlatformButtonProps {
   platformId: string;
   approved: boolean;
+  platformLabel?: string;
 }
 
 export default function ApprovePlatformButton({
   platformId,
   approved: initialApproved,
+  platformLabel = "LinkedIn",
 }: ApprovePlatformButtonProps) {
   const [approved, setApproved] = useState(initialApproved);
   const [loading, setLoading] = useState(false);
@@ -68,7 +71,7 @@ export default function ApprovePlatformButton({
 
       {approved && (
         <p className="text-xs text-green-600 mt-2">
-          Caption approved for LinkedIn publishing
+          Caption approved for {platformLabel} publishing
         </p>
       )}
 

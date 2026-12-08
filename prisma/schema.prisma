@@ -12,8 +12,12 @@ model User {
   email              String   @unique
   googleAccessToken  String?
   googleRefreshToken String?
-  linkedinAccessToken String?
-  linkedinUserId     String?
+  linkedinAccessToken    String?
+  linkedinUserId         String?
+  facebookUserAccessToken String?
+  facebookPageAccessToken String?
+  facebookPageId          String?
+  facebookPageName        String?
   createdAt          DateTime @default(now())
   drafts             Draft[]
 }

@@ -128,16 +128,30 @@ export async function POST(request: NextRequest) {
       )
     }
 
-    await prisma.$transaction([
-      prisma.platform.update({
+    await prisma.$transaction(async (tx) => {
+      await tx.platform.update({
         where: { id: platform.id },
         data: { publishedAt: new Date() },
-      }),
-      prisma.draft.update({
+      })
+
+      const remainingApprovedPosts = await tx.platform.count({
+        where: {
+          draftId: platform.draftId,
+          name: { in: ['linkedin', 'facebook'] },
+          approved: true,
+          publishedAt: null,
+        },
+      })
+
+      await tx.draft.update({
         where: { id: platform.draftId },
-        data: { status: 'PUBLISHED' },
-      }),
-    ])
+        data: {
+          status: remainingApprovedPosts > 0
+            ? 'AI_GENERATED'
+            : 'PUBLISHED',
+        },
+      })
+    })
 
     claimedDraftId = null
 

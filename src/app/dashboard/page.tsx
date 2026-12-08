@@ -8,6 +8,9 @@ import TestCaptionButton from "@/components/dashboard/TestCaptionButton";
 import PostToLinkedInButton from "@/components/dashboard/PostToLinkedInButton";
 import ScanDriveButton from "@/components/dashboard/ScanDriveButton";
 import ApprovePlatformButton from "@/components/dashboard/ApprovePlatformButton";
+import ConnectFacebookButton from "@/components/dashboard/ConnectFacebookButton";
+import FacebookPageSelector from "@/components/dashboard/FacebookPageSelector";
+import PostToFacebookButton from "@/components/dashboard/PostToFacebookButton";
 
 export default async function DashboardPage() {
   const { userId } = await auth();
@@ -20,6 +23,8 @@ export default async function DashboardPage() {
 
   const driveConnected = !!user?.googleAccessToken;
   const linkedinConnected = !!user?.linkedinAccessToken;
+  const facebookConnected = !!user?.facebookUserAccessToken;
+  const facebookPageName = user?.facebookPageName ?? null;
 
   return (
     <div className="min-h-screen bg-gray-50 p-8">
@@ -29,7 +34,7 @@ export default async function DashboardPage() {
           <UserButton />
         </div>
 
-        <div className="grid grid-cols-2 gap-4 mb-6">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-6">
           <div className="bg-white rounded-xl border border-gray-200 p-5">
             <p className="text-sm text-gray-500 mb-3">Google Drive</p>
             {driveConnected ? (
@@ -50,6 +55,19 @@ export default async function DashboardPage() {
               </div>
             ) : (
               <ConnectLinkedInButton />
+            )}
+          </div>
+          <div className="bg-white rounded-xl border border-gray-200 p-5">
+            <p className="text-sm text-gray-500 mb-3">Facebook Pages</p>
+
+            {facebookConnected ? (
+              <div className="space-y-3">
+                <p className="text-blue-600 font-medium">✓ Facebook Connected</p>
+                <FacebookPageSelector selectedPageName={facebookPageName} />
+                <ConnectFacebookButton label="Reconnect Facebook" />
+              </div>
+            ) : (
+              <ConnectFacebookButton />
             )}
           </div>
         </div>
@@ -92,17 +110,34 @@ export default async function DashboardPage() {
                       <p className="text-sm text-gray-700">{p.caption}</p>
                       {p.hashtags && <p className="text-xs text-blue-500 mt-1">{p.hashtags}</p>}
                       {p.name === 'linkedin' && linkedinConnected && !p.publishedAt && (
-  <div>
-    <ApprovePlatformButton
-      platformId={p.id}
-      approved={p.approved}
-    />
+                        <div>
+                          <ApprovePlatformButton
+                            platformId={p.id}
+                            approved={p.approved}
+                            platformLabel="LinkedIn"
+                          />
 
-    {p.approved && (
-      <PostToLinkedInButton platformId={p.id} />
-    )}
-  </div>
-)}
+                          {p.approved && (
+                            <PostToLinkedInButton platformId={p.id} />
+                          )}
+                        </div>
+                      )}
+                      {p.name === 'facebook' &&
+  facebookConnected &&
+  !!user?.facebookPageId &&
+  !p.publishedAt && (
+    <div>
+      <ApprovePlatformButton
+        platformId={p.id}
+        approved={p.approved}
+        platformLabel="Facebook"
+      />
+
+      {p.approved && (
+        <PostToFacebookButton platformId={p.id} />
+      )}
+    </div>
+  )}
                       {p.publishedAt && (
                         <p className="text-xs text-green-500 mt-2">✓ Published {new Date(p.publishedAt).toLocaleDateString()}</p>
                       )}
