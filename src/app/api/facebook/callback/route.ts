@@ -3,7 +3,7 @@ import { auth, clerkClient } from '@clerk/nextjs/server'
 import { prisma } from '@/lib/prisma'
 
 export async function GET(request: NextRequest) {
-  const appUrl = request.nextUrl.origin
+  const appUrl = process.env.NEXT_PUBLIC_APP_URL || request.nextUrl.origin
   const { userId } = await auth()
 
   if (!userId) {
