@@ -1,4 +1,3 @@
-
 import { auth } from '@clerk/nextjs/server'
 import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
@@ -43,6 +42,7 @@ export async function GET() {
     }
 
     let saved = 0
+    let updated = 0
     let skipped = 0
 
     for (const draft of drafts) {
@@ -51,11 +51,27 @@ export async function GET() {
           driveFileId: draft.driveFileId,
           userId: user.id,
         },
-        select: { id: true },
+        select: { id: true, status: true },
       })
 
       if (existing) {
-        skipped++
+        if (existing.status === 'DETECTED') {
+          await prisma.draft.update({
+            where: { id: existing.id },
+            data: {
+              rawTitle: draft.rawTitle,
+              postTitle: draft.postTitle,
+              publishDate: draft.publishDate,
+              userCaption: draft.userCaption,
+              targetPlatform: draft.targetPlatform,
+            },
+          })
+
+          updated++
+        } else {
+          skipped++
+        }
+
         continue
       }
 
@@ -78,6 +94,7 @@ export async function GET() {
     return NextResponse.json({
       found: drafts.length,
       saved,
+      updated,
       skipped,
     })
   } catch (error) {
