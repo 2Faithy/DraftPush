@@ -1,3 +1,4 @@
+
 "use client";
 
 import { useState } from "react";
@@ -9,14 +10,22 @@ export default function ScanDriveButton() {
   async function handleScan() {
     setLoading(true);
     setResult(null);
+
     try {
       const res = await fetch("/api/drive/scan");
       const data = await res.json();
+
+      if (!res.ok) {
+        setResult(data.error || "Scan failed. Try again.");
+        return;
+      }
+
+      setResult(
+        `Found: ${data.found} · Imported: ${data.saved} · Already imported: ${data.skipped}`
+      );
+
       if (data.saved > 0) {
-        setResult(`Found ${data.saved} new draft${data.saved > 1 ? 's' : ''}!`);
-        setTimeout(() => window.location.reload(), 1500);
-      } else {
-        setResult("No new drafts found.");
+        setTimeout(() => window.location.reload(), 2000);
       }
     } catch {
       setResult("Scan failed. Try again.");
@@ -34,7 +43,10 @@ export default function ScanDriveButton() {
       >
         {loading ? "Scanning..." : "Scan Drive"}
       </button>
-      {result && <p className="text-sm text-gray-600">{result}</p>}
+
+      {result && (
+        <p className="text-sm text-gray-600">{result}</p>
+      )}
     </div>
   );
 }
