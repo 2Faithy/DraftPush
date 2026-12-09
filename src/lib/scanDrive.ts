@@ -23,7 +23,7 @@ export async function scanDriveForDrafts(
 
   do {
     const response = await drive.files.list({
-      q: "name contains '✅' and mimeType = 'application/vnd.google-apps.document' and trashed = false",
+      q: "mimeType = 'application/vnd.google-apps.document' and trashed = false",
       fields: 'nextPageToken, files(id, name, modifiedTime)',
       pageSize: 100,
       pageToken,
