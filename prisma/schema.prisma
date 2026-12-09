@@ -31,6 +31,7 @@ model Draft {
   postTitle   String
   publishDate DateTime
   userCaption String?
+  targetPlatform String?
   aiGenerated Boolean     @default(false)
   platforms   Platform[]
   status      DraftStatus @default(DETECTED)

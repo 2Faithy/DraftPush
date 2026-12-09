@@ -23,7 +23,7 @@ export async function scanDriveForDrafts(
 
   do {
     const response = await drive.files.list({
-      q: `name contains '\u2705' and mimeType = 'application/vnd.google-apps.document' and trashed = false`,
+      q: "name contains '✅' and mimeType = 'application/vnd.google-apps.document' and trashed = false",
       fields: 'nextPageToken, files(id, name, modifiedTime)',
       pageSize: 100,
       pageToken,
@@ -37,7 +37,13 @@ export async function scanDriveForDrafts(
     .map(file => {
       const parsed = parseFilename(file.name || '')
 
-      if (!file.id || !file.name || !parsed.isReady || !parsed.publishDate) {
+      if (
+        !file.id ||
+        !file.name ||
+        !parsed.isReady ||
+        !parsed.publishDate ||
+        !parsed.platform
+      ) {
         return null
       }
 
@@ -47,6 +53,7 @@ export async function scanDriveForDrafts(
         postTitle: parsed.title,
         publishDate: parsed.publishDate,
         userCaption: parsed.userCaption,
+        targetPlatform: parsed.platform,
       }
     })
     .filter((draft): draft is NonNullable<typeof draft> => draft !== null)

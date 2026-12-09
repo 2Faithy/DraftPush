@@ -53,7 +53,19 @@ export async function POST(request: NextRequest) {
       user.googleRefreshToken!
     )
 
-    const captions = await generateCaptions(draft.postTitle, content, draft.userCaption)
+    if (!draft.targetPlatform) {
+  return NextResponse.json(
+    { error: 'This draft has no target platform. Please rescan it from Google Drive.' },
+    { status: 400 }
+  )
+}
+
+const captions = await generateCaptions(
+  draft.postTitle,
+  content,
+  draft.userCaption,
+  draft.targetPlatform
+)
 
     await prisma.platform.deleteMany({ where: { draftId: draft.id } })
     for (const cap of captions) {

@@ -43,6 +43,7 @@ export async function GET() {
     }
 
     let saved = 0
+    let skipped = 0
 
     for (const draft of drafts) {
       const existing = await prisma.draft.findFirst({
@@ -53,26 +54,31 @@ export async function GET() {
         select: { id: true },
       })
 
-      if (!existing) {
-        await prisma.draft.create({
-          data: {
-            userId: user.id,
-            driveFileId: draft.driveFileId,
-            rawTitle: draft.rawTitle,
-            postTitle: draft.postTitle,
-            publishDate: draft.publishDate,
-            userCaption: draft.userCaption,
-            status: 'DETECTED',
-          },
-        })
-
-        saved++
+      if (existing) {
+        skipped++
+        continue
       }
+
+      await prisma.draft.create({
+        data: {
+          userId: user.id,
+          driveFileId: draft.driveFileId,
+          rawTitle: draft.rawTitle,
+          postTitle: draft.postTitle,
+          publishDate: draft.publishDate,
+          userCaption: draft.userCaption,
+          targetPlatform: draft.targetPlatform,
+          status: 'DETECTED',
+        },
+      })
+
+      saved++
     }
 
     return NextResponse.json({
       found: drafts.length,
       saved,
+      skipped,
     })
   } catch (error) {
     console.error('Google Drive scan failed:', error)

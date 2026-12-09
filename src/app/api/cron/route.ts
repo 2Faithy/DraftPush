@@ -102,7 +102,8 @@ export async function GET(request: NextRequest) {
               postTitle: draft.postTitle,
               publishDate: draft.publishDate || new Date(),
               userCaption: draft.userCaption,
-              status: 'DETECTED',
+targetPlatform: draft.targetPlatform,
+status: 'DETECTED',
             },
           })
           totalScanned++
@@ -123,11 +124,17 @@ export async function GET(request: NextRequest) {
             user.googleRefreshToken!
           )
 
-          const captions = await generateCaptions(
-            draft.postTitle,
-            content,
-            draft.userCaption
-          )
+          if (!draft.targetPlatform) {
+  console.warn(`Skipping draft ${draft.id}: no target platform`)
+  continue
+}
+
+const captions = await generateCaptions(
+  draft.postTitle,
+  content,
+  draft.userCaption,
+  draft.targetPlatform
+)
 
           await prisma.platform.deleteMany({ where: { draftId: draft.id } })
           for (const cap of captions) {
