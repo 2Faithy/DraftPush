@@ -39,6 +39,16 @@ export async function scanDriveForDrafts(
     pageToken = response.data.nextPageToken || undefined
   } while (pageToken)
 
+    console.log(
+  'Draft filename parsing:',
+  allFiles
+    .filter(file => file.name?.startsWith('\u2705'))
+    .map(file => ({
+      name: file.name,
+      parsed: parseFilename(file.name || ''),
+    }))
+)
+
   const drafts = allFiles
     .map(file => {
       const parsed = parseFilename(file.name || '')
