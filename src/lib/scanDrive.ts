@@ -30,6 +30,12 @@ export async function scanDriveForDrafts(
     })
 
     allFiles.push(...(response.data.files || []))
+
+    console.log(
+  'Google Drive files:',
+  (response.data.files || []).map(file => file.name)
+)
+
     pageToken = response.data.nextPageToken || undefined
   } while (pageToken)
 
