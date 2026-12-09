@@ -51,11 +51,22 @@ export async function GET() {
           driveFileId: draft.driveFileId,
           userId: user.id,
         },
-        select: { id: true, status: true },
+        select: {
+          id: true,
+          status: true,
+          platforms: {
+            select: { publishedAt: true },
+          },
+        },
       })
 
       if (existing) {
-        if (existing.status === 'DETECTED') {
+        const canSyncApproved =
+          existing.status === 'APPROVED' &&
+          existing.platforms.length > 0 &&
+          existing.platforms.every((platform) => !platform.publishedAt)
+
+        if (existing.status === 'DETECTED' || canSyncApproved) {
           await prisma.draft.update({
             where: { id: existing.id },
             data: {
