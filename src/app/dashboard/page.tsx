@@ -1,4 +1,3 @@
-
 import { UserButton } from "@clerk/nextjs";
 import { auth } from "@clerk/nextjs/server";
 import { redirect } from "next/navigation";
@@ -6,13 +5,10 @@ import { prisma } from "@/lib/prisma";
 
 import ConnectDriveButton from "@/components/dashboard/ConnectDriveButton";
 import ConnectLinkedInButton from "@/components/dashboard/ConnectLinkedInButton";
-import TestCaptionButton from "@/components/dashboard/TestCaptionButton";
-import PostToLinkedInButton from "@/components/dashboard/PostToLinkedInButton";
 import ScanDriveButton from "@/components/dashboard/ScanDriveButton";
-import ApprovePlatformButton from "@/components/dashboard/ApprovePlatformButton";
+import ApproveDraftButton from "@/components/dashboard/ApproveDraftButton";
 import ConnectFacebookButton from "@/components/dashboard/ConnectFacebookButton";
 import FacebookPageSelector from "@/components/dashboard/FacebookPageSelector";
-import PostToFacebookButton from "@/components/dashboard/PostToFacebookButton";
 
 const dateFormatter = new Intl.DateTimeFormat("en-NG", {
   weekday: "short",
@@ -55,7 +51,7 @@ export default async function DashboardPage() {
 
   const activeCount = drafts.filter(
     (draft) =>
-      ["AI_GENERATED", "APPROVED", "SCHEDULED"].includes(draft.status)
+      ["APPROVED", "SCHEDULED", "AI_GENERATED"].includes(draft.status)
   ).length;
 
   return (
@@ -97,8 +93,8 @@ export default async function DashboardPage() {
                 Your content at a glance.
               </h2>
               <p className="mt-2 max-w-xl text-sm leading-6 text-indigo-100">
-                Connect your platforms, discover Google Docs drafts,
-                generate captions and manage your publishing workflow.
+                Connect your platforms, discover Google Docs drafts, preview
+                your posts and approve them for automatic publishing.
               </p>
             </div>
             <div className="rounded-xl border border-white/15 bg-white/10 px-4 py-3">
@@ -114,7 +110,7 @@ export default async function DashboardPage() {
             {
               label: "New drafts",
               value: detectedCount,
-              detail: "Awaiting caption generation",
+              detail: "Awaiting your review and approval",
               icon: "✦",
               color: "text-indigo-600",
               bg: "bg-indigo-50",
@@ -122,7 +118,7 @@ export default async function DashboardPage() {
             {
               label: "In progress",
               value: activeCount,
-              detail: "Generated, approved or scheduled",
+              detail: "Approved and awaiting scheduled publishing",
               icon: "◷",
               color: "text-amber-600",
               bg: "bg-amber-50",
@@ -345,10 +341,8 @@ export default async function DashboardPage() {
                       </p>
                     )}
 
-                    {draft.platforms.length === 0 && (
-                      <div className="mt-4">
-                        <TestCaptionButton draftId={draft.id} />
-                      </div>
+                    {draft.status === "DETECTED" && (
+                      <ApproveDraftButton draftId={draft.id} />
                     )}
 
                     {draft.platforms.length > 0 && (
@@ -359,53 +353,23 @@ export default async function DashboardPage() {
                             className="rounded-xl bg-[#F7F8FC] p-4"
                           >
                             <p className="mb-2 text-[10px] font-bold uppercase tracking-wider text-[#77809A]">
-                              {p.name} caption
+                              Original {p.name} post
                             </p>
-                            <p className="whitespace-pre-wrap text-sm leading-6 text-[#45506A]">
+
+                            <p className="whitespace-pre-wrap break-words text-sm leading-6 text-[#45506A]">
                               {p.caption}
                             </p>
-                            {p.hashtags && (
-                              <p className="mt-2 text-xs leading-5 text-[#566CB4]">
-                                {p.hashtags}
-                              </p>
-                            )}
 
-                            {p.name === "linkedin" &&
-                              linkedinConnected &&
-                              !p.publishedAt && (
-                                <div className="mt-3">
-                                  <ApprovePlatformButton
-                                    platformId={p.id}
-                                    approved={p.approved}
-                                    platformLabel="LinkedIn"
-                                  />
-                                  {p.approved && (
-                                    <PostToLinkedInButton platformId={p.id} />
-                                  )}
-                                </div>
-                              )}
-
-                            {p.name === "facebook" &&
-                              facebookConnected &&
-                              !!user?.facebookPageId &&
-                              !p.publishedAt && (
-                                <div className="mt-3">
-                                  <ApprovePlatformButton
-                                    platformId={p.id}
-                                    approved={p.approved}
-                                    platformLabel="Facebook"
-                                  />
-                                  {p.approved && (
-                                    <PostToFacebookButton platformId={p.id} />
-                                  )}
-                                </div>
-                              )}
-
-                            {p.publishedAt && (
+                            {p.publishedAt ? (
                               <p className="mt-3 text-xs font-medium text-emerald-700">
                                 Published {new Date(p.publishedAt).toLocaleDateString("en-NG")}
                               </p>
-                            )}
+                            ) : draft.status === "APPROVED" ||
+                              draft.status === "SCHEDULED" ? (
+                              <p className="mt-3 text-xs font-medium text-emerald-700">
+                                Approved — awaiting scheduled publishing
+                              </p>
+                            ) : null}
                           </div>
                         ))}
                       </div>

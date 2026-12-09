@@ -1,42 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import { scanDriveForDrafts } from '@/lib/scanDrive'
-import { generateCaptions } from '@/lib/generateCaptions'
-import { google } from 'googleapis'
 import {
   getFirstGoogleDocImage,
   uploadImageToLinkedIn,
   createLinkedInPost,
 } from '@/lib/linkedin'
 import { publishFacebookPagePost } from '@/lib/facebook'
-
-async function getDocContent(
-  driveFileId: string,
-  accessToken: string,
-  refreshToken: string
-): Promise<string> {
-  const authClient = new google.auth.OAuth2(
-    process.env.GOOGLE_CLIENT_ID,
-    process.env.GOOGLE_CLIENT_SECRET,
-    process.env.GOOGLE_REDIRECT_URI
-  )
-  authClient.setCredentials({
-    access_token: accessToken,
-    refresh_token: refreshToken,
-  })
-
-  const docs = google.docs({ version: 'v1', auth: authClient })
-  const doc = await docs.documents.get({ documentId: driveFileId })
-
-  const content = doc.data.body?.content || []
-  let text = ''
-  for (const block of content) {
-    for (const elem of block.paragraph?.elements || []) {
-      text += elem.textRun?.content || ''
-    }
-  }
-  return text.trim()
-}
 
 export async function GET(request: NextRequest) {
   const authorization = request.headers.get('authorization')
@@ -48,7 +18,6 @@ export async function GET(request: NextRequest) {
 
   const now = new Date()
   let totalScanned = 0
-  let totalGenerated = 0
   let totalPublished = 0
   let totalFailed = 0
 
@@ -110,62 +79,11 @@ status: 'DETECTED',
         }
       }
 
-      // Step 2: Generate captions for DETECTED drafts
-      const detectedDrafts = await prisma.draft.findMany({
-        where: { userId: user.id, status: 'DETECTED' },
-        include: { platforms: true },
-      })
-
-      for (const draft of detectedDrafts) {
-        try {
-          const content = await getDocContent(
-            draft.driveFileId,
-            user.googleAccessToken!,
-            user.googleRefreshToken!
-          )
-
-          if (!draft.targetPlatform) {
-  console.warn(`Skipping draft ${draft.id}: no target platform`)
-  continue
-}
-
-const captions = await generateCaptions(
-  draft.postTitle,
-  content,
-  draft.userCaption,
-  draft.targetPlatform
-)
-
-          await prisma.platform.deleteMany({ where: { draftId: draft.id } })
-          for (const cap of captions) {
-            await prisma.platform.create({
-              data: {
-                draftId: draft.id,
-                name: cap.platform,
-                caption: cap.caption,
-                hashtags: cap.hashtags || "",
-              },
-            })
-          }
-
-          await prisma.draft.update({
-            where: { id: draft.id },
-            data: {
-              status: 'AI_GENERATED',
-              aiGenerated: !draft.userCaption,
-            },
-          })
-          totalGenerated++
-        } catch (err) {
-          console.error(`Failed to generate captions for draft ${draft.id}:`, err)
-        }
-      }
-
       // Step 3: Publish due drafts to approved platforms
       const dueDrafts = await prisma.draft.findMany({
         where: {
           userId: user.id,
-          status: 'AI_GENERATED',
+          status: 'APPROVED',
           publishDate: { lte: now },
           platforms: {
             some: {
@@ -199,7 +117,7 @@ const captions = await generateCaptions(
             where: {
               id: draft.id,
               userId: user.id,
-              status: 'AI_GENERATED',
+              status: 'APPROVED',
               platforms: {
                 some: {
                   id: platform.id,
@@ -220,13 +138,7 @@ const captions = await generateCaptions(
               user.googleRefreshToken!
             )
 
-            const text = [
-              draft.postTitle,
-              platform.caption,
-              platform.hashtags,
-            ]
-              .filter(Boolean)
-              .join('\n\n')
+            const text = platform.caption
 
             let success = false
 
@@ -276,7 +188,7 @@ const captions = await generateCaptions(
                   where: { id: draft.id },
                   data: {
                     status: remainingApprovedPosts > 0
-                      ? 'AI_GENERATED'
+                      ? 'APPROVED'
                       : 'PUBLISHED',
                   },
                 })
@@ -286,7 +198,7 @@ const captions = await generateCaptions(
             } else {
               await prisma.draft.updateMany({
                 where: { id: draft.id, status: 'SCHEDULED' },
-                data: { status: 'AI_GENERATED' },
+                data: { status: 'APPROVED' },
               })
 
               totalFailed++
@@ -300,7 +212,7 @@ const captions = await generateCaptions(
             try {
               await prisma.draft.updateMany({
                 where: { id: draft.id, status: 'SCHEDULED' },
-                data: { status: 'AI_GENERATED' },
+                data: { status: 'APPROVED' },
               })
             } catch {
               console.error(
@@ -320,7 +232,6 @@ const captions = await generateCaptions(
   return NextResponse.json({
     success: true,
     scanned: totalScanned,
-    generated: totalGenerated,
     published: totalPublished,
     failed: totalFailed,
   })
